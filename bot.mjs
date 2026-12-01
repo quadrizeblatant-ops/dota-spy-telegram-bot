@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { advance, screen, setup } from './game.mjs';
+import { advance, mainMenu, screen, setup } from './game.mjs';
 
 class TelegramError extends Error {
   constructor(method, result, status) {
@@ -55,17 +55,16 @@ export function createUpdateHandler(api) {
     sessions.set(chatId, { game, revision, messageId });
   }
 
-  async function start(chatId, reset) {
-    const session = sessions.get(chatId);
-    if (session) {
+  async function showInChat(chatId, game, messageId) {
+    if (messageId) {
       try {
-        await show(chatId, reset ? setup : session.game, session.messageId);
+        await show(chatId, game, messageId);
         return;
       } catch (error) {
         if (error.code !== 400 || !error.message.includes('message to edit not found')) throw error;
       }
     }
-    await show(chatId, setup);
+    await show(chatId, game);
   }
 
   return async function handle(update) {
@@ -112,8 +111,14 @@ export function createUpdateHandler(api) {
     const message = update.message;
     if (message?.chat.type !== 'private') return;
     const command = message.text?.split(/\s/, 1)[0].split('@', 1)[0];
-    if (command === '/start' || command === '/cancel') {
-      await start(message.chat.id, command === '/cancel');
+    const chatId = message.chat.id;
+    const session = sessions.get(chatId);
+    if (command === '/menu') {
+      const description = await api('getMyDescription', {}, 3_000).catch(() => null);
+      await showInChat(chatId, mainMenu(session?.game, description?.description), session?.messageId);
+    } else if (command === '/start' || command === '/cancel') {
+      const game = command === '/cancel' ? setup : session?.game ?? setup;
+      await showInChat(chatId, game, session?.messageId);
     }
   };
 }

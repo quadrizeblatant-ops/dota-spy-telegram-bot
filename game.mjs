@@ -9,6 +9,13 @@ const player = (index) => `Игрок ${index + 1}`;
 
 export const setup = { phase: 'setup' };
 
+export function mainMenu(game = setup, description) {
+  let resume = game.phase === 'menu' ? game.resume : game;
+  if (resume.phase === 'result') resume = setup;
+  if (resume.phase === 'role') resume = { ...resume, phase: 'pass-role' };
+  return { phase: 'menu', resume, description };
+}
+
 function newRound(count) {
   const deck = [...items];
   for (let index = 0; index < 8; index += 1) {
@@ -33,6 +40,9 @@ export function advance(game, action) {
   const index = Number(value);
 
   switch (game.phase) {
+    case 'menu':
+      if (move === 'resume') return game.resume;
+      break;
     case 'setup':
       if (move === 'count' && playerCounts.includes(index)) return newRound(index);
       break;
@@ -67,6 +77,11 @@ export function advance(game, action) {
 
 export function screen(game) {
   switch (game.phase) {
+    case 'menu':
+      return {
+        text: game.description?.trim() || '🕵️ Шпион в лавке\n\nБлинк, БКБ или рапира? Один из вас — шпион. Остальные знают, какой предмет из Dota 2 загадала лавка.\n\nПередавайте телефон по кругу, открывайте роли и задавайте друг другу вопросы. Если шпиона вычислят, у него будет одна попытка угадать предмет.\n\n📱 Один телефон на компанию\n👥 От 3 до 12 игроков',
+        rows: [[button(game.resume.phase === 'setup' ? 'Начать игру' : 'Вернуться к игре', 'resume')]],
+      };
     case 'setup':
       return {
         text: '🕵️ Шпион по предметам Dota 2\n\nСядьте по кругу и договоритесь, кто будет игроком №1. Передавайте телефон по кругу, чтобы каждый посмотрел свою роль.\n\nСколько вас?',
