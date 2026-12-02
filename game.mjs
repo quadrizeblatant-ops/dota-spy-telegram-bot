@@ -1,7 +1,17 @@
 import { randomInt } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
-const items = JSON.parse(readFileSync(new URL('./items.json', import.meta.url), 'utf8'));
+const loadDeck = (file) => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
+const games = [
+  {
+    id: 'dota2',
+    name: 'Dota 2',
+    modes: [
+      { id: 'items', name: 'Предметы', subject: 'предмет', entries: loadDeck('./items.json') },
+      { id: 'heroes', name: 'Герои', subject: 'герой', entries: loadDeck('./heroes.json') },
+    ],
+  },
+];
 const playerCounts = Array.from({ length: 10 }, (_, index) => index + 3);
 
 const button = (text, action) => ({ text, action });
@@ -16,35 +26,35 @@ export function mainMenu(game = setup, description) {
   return { phase: 'menu', resume, description };
 }
 
-function newRound(count) {
-  const deck = [...items];
-  for (let index = 0; index < 8; index += 1) {
-    const swap = randomInt(index, deck.length);
-    [deck[index], deck[swap]] = [deck[swap], deck[index]];
-  }
-  const choices = deck.slice(0, 8);
+function newRound({ selectedGame, mode }, count) {
   return {
-    phase: 'pass-role', count, choices,
-    item: choices[randomInt(choices.length)],
+    phase: 'pass-role', selectedGame, mode, count,
+    word: mode.entries[randomInt(mode.entries.length)],
     spy: randomInt(count), current: 0,
   };
-}
-
-function finish(game, reason, spyWins) {
-  return { ...game, phase: 'result', reason, spyWins };
 }
 
 export function advance(game, action) {
   if (action === 'setup') return setup;
   const [move, value] = action.split('.');
-  const index = Number(value);
 
   switch (game.phase) {
     case 'menu':
       if (move === 'resume') return game.resume;
       break;
-    case 'setup':
-      if (move === 'count' && playerCounts.includes(index)) return newRound(index);
+    case 'setup': {
+      const selectedGame = move === 'game' ? games.find(({ id }) => id === value) : null;
+      if (selectedGame) return { phase: 'modes', selectedGame };
+      break;
+    }
+    case 'modes': {
+      const mode = move === 'mode' ? game.selectedGame.modes.find(({ id }) => id === value) : null;
+      if (mode) return { phase: 'players', selectedGame: game.selectedGame, mode };
+      break;
+    }
+    case 'players':
+      if (move === 'modes') return { phase: 'modes', selectedGame: game.selectedGame };
+      if (move === 'count' && playerCounts.includes(Number(value))) return newRound(game, Number(value));
       break;
     case 'pass-role':
       if (move === 'reveal') return { ...game, phase: 'role' };
@@ -59,17 +69,12 @@ export function advance(game, action) {
       if (move === 'reveal-spy') return { ...game, phase: 'spy-revealed' };
       break;
     case 'spy-revealed':
-      if (move === 'caught') return { ...game, phase: 'guess' };
-      if (move === 'escaped') return finish(game, 'Шпион остался незамеченным.', true);
-      break;
-    case 'guess':
-      if (move === 'guess' && Number.isInteger(index) && game.choices[index]) {
-        const guess = game.choices[index];
-        return finish(game, `Шпион выбрал ${guess}.`, guess === game.item);
-      }
+      if (move === 'reveal-answer') return { ...game, phase: 'result' };
       break;
     case 'result':
-      if (move === 'again') return newRound(game.count);
+      if (move === 'again') return newRound(game, game.count);
+      if (move === 'players') return { phase: 'players', selectedGame: game.selectedGame, mode: game.mode };
+      if (move === 'modes') return { phase: 'modes', selectedGame: game.selectedGame };
       break;
   }
   return null;
@@ -77,16 +82,34 @@ export function advance(game, action) {
 
 export function screen(game) {
   switch (game.phase) {
-    case 'menu':
+    case 'menu': {
+      const fromSetup = ['setup', 'modes', 'players'].includes(game.resume.phase);
       return {
-        text: game.description?.trim() || '🕵️ Шпион в лавке\n\nБлинк, БКБ или рапира? Один из вас — шпион. Остальные знают, какой предмет из Dota 2 загадала лавка.\n\nПередавайте телефон по кругу, открывайте роли и задавайте друг другу вопросы. Если шпиона вычислят, у него будет одна попытка угадать предмет.\n\n📱 Один телефон на компанию\n👥 От 3 до 12 игроков',
-        rows: [[button(game.resume.phase === 'setup' ? 'Начать игру' : 'Вернуться к игре', 'resume')]],
+        text: game.description?.trim() || '🕵️ SpyGame — игра для компании\n\nОдин из вас — шпион. Остальные знают секретное слово. Передавайте телефон по кругу, открывайте роли и задавайте друг другу вопросы.\n\n🎮 Dota 2 — предметы и герои\n📱 Один телефон, 3–12 игроков',
+        rows: [[button(fromSetup ? 'Начать игру' : 'Вернуться к игре', 'resume')]],
       };
+    }
     case 'setup':
       return {
-        text: '🕵️ Шпион по предметам Dota 2\n\nСядьте по кругу и договоритесь, кто будет игроком №1. Передавайте телефон по кругу, чтобы каждый посмотрел свою роль.\n\nСколько вас?',
-        rows: [playerCounts.slice(0, 5), playerCounts.slice(5)].map((counts) =>
-          counts.map((count) => button(String(count), `count.${count}`))),
+        text: '🕵️ SpyGame\n\nВыберите игру',
+        rows: games.map(({ name, id }) => [button(name, `game.${id}`)]),
+      };
+    case 'modes':
+      return {
+        text: `${game.selectedGame.name}\n\nЧто будем угадывать?`,
+        rows: [
+          ...game.selectedGame.modes.map(({ name, id }) => [button(name, `mode.${id}`)]),
+          [button('К выбору игры', 'setup')],
+        ],
+      };
+    case 'players':
+      return {
+        text: `${game.selectedGame.name} · ${game.mode.name}\n\nСядьте по кругу и договоритесь, кто будет игроком №1.\n\nСколько вас?`,
+        rows: [
+          ...[playerCounts.slice(0, 5), playerCounts.slice(5)].map((counts) =>
+            counts.map((count) => button(String(count), `count.${count}`))),
+          [button('К выбору режима', 'modes')],
+        ],
       };
     case 'pass-role':
       return {
@@ -96,29 +119,27 @@ export function screen(game) {
     case 'role':
       return {
         text: game.current === game.spy
-          ? '🕵️ Ты шпион. Попробуй вычислить предмет по ответам остальных.'
-          : `🛡️ Ты знаешь предмет\n\n${game.item}\n\nЗадавай вопросы о предмете так, чтобы шпиону было сложно его угадать.`,
+          ? `🕵️ Ты шпион. Попробуй вычислить, какой ${game.mode.subject} загадали, по ответам остальных.`
+          : `🛡️ Загаданный ${game.mode.subject}\n\n${game.word}\n\nЗадавай вопросы так, чтобы шпиону было сложно угадать ответ.`,
         rows: [[button(game.current + 1 === game.count ? 'Скрыть и начать обсуждение' : 'Скрыть и передать телефон', 'hide')]],
       };
     case 'discussion':
       return {
-        text: '💬 Обсуждение\n\nЗадавайте друг другу вопросы о предмете вслух. Начинает игрок №1. Решите, кого подозреваете, и назовите его номер вслух. Затем раскройте шпиона.',
+        text: '💬 Обсуждение\n\nЗадавайте друг другу вопросы вслух. Начинает игрок №1. Обсудите подозрения и решите, кого считаете шпионом.',
         rows: [[button('Раскрыть шпиона', 'reveal-spy')]],
       };
     case 'spy-revealed':
       return {
-        text: `🕵️ Шпион — игрок №${game.spy + 1}.\n\nЕсли вы вычислили шпиона, передайте ему телефон. У него будет одна попытка угадать предмет.`,
-        rows: [[button('Шпиона вычислили', 'caught')], [button('Шпион остался незамеченным', 'escaped')]],
-      };
-    case 'guess':
-      return {
-        text: '🕵️ Шпион, какой предмет загадали? У тебя одна попытка.',
-        rows: game.choices.map((item, index) => [button(item, `guess.${index}`)]),
+        text: `🕵️ Шпион — игрок №${game.spy + 1}.`,
+        rows: [[button('Показать ответ', 'reveal-answer')]],
       };
     case 'result':
       return {
-        text: `${game.spyWins ? '🕵️ Шпион победил' : '🛡️ Команда победила'}\n\n${game.reason}\nШпион — игрок №${game.spy + 1}.\nПредмет — ${game.item}.`,
-        rows: [[button('Ещё раунд', 'again'), button('Изменить число игроков', 'setup')]],
+        text: `Итоги раунда\n\nШпион — игрок №${game.spy + 1}.\nЗагаданный ${game.mode.subject} — ${game.word}.`,
+        rows: [
+          [button('Ещё раунд', 'again')],
+          [button('Изменить число игроков', 'players'), button('Сменить режим', 'modes')],
+        ],
       };
   }
 }
